@@ -169,7 +169,12 @@ function verifyBlob(blob, challenge, now) {
       || !verify(null, signed, pq, Buffer.from(fields.p, 'base64'))) {
     throw new LoginError('bad_signature', 'the signature does not verify');
   }
-  return base32(createHash('sha256').update(classicalDer).update(pqDer).digest());
+  const fingerprint = createHash('sha256').update(classicalDer).update(pqDer).digest();
+  const keccak = createHash('sha3-256').update(classicalDer).update(pqDer).digest();
+  for (let at = 0; at < fingerprint.length; at += 1) {
+    fingerprint[at] ^= keccak[at];
+  }
+  return base32(fingerprint);
 }
 
 function usable(consumer) {

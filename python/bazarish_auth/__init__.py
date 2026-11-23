@@ -191,8 +191,9 @@ def _verify_blob(blob, challenge, now):
         pq.verify(pq_signature, signed)
     except InvalidSignature:
         raise LoginError("bad_signature", "the signature does not verify") from None
-    fingerprint = base64.b32encode(hashlib.sha256(classical_der + pq_der).digest())
-    return fingerprint.decode().rstrip("=").lower()
+    keys = classical_der + pq_der
+    fingerprint = bytes(a ^ b for a, b in zip(hashlib.sha256(keys).digest(), hashlib.sha3_256(keys).digest()))
+    return base64.b32encode(fingerprint).decode().rstrip("=").lower()
 
 
 def _consumer_of(envelope):

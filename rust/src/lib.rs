@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use openssl::error::ErrorStack;
-use openssl::hash::MessageDigest;
+use openssl::hash::{MessageDigest, hash};
 use openssl::md::Md;
 use openssl::memcmp;
 use openssl::pkey::Id;
@@ -413,7 +413,13 @@ fn verify_blob(blob: &str, challenge: &str, now: i64) -> Result<String, Error> {
     {
         return Err(Error::BadSignature);
     }
-    Ok(base32(&sha256(&[classical_der, pq_der].concat())))
+    let keys = [classical_der, pq_der].concat();
+    let keccak = hash(MessageDigest::sha3_256(), &keys)?;
+    let mut fingerprint = sha256(&keys);
+    for (byte, other) in fingerprint.iter_mut().zip(keccak.iter()) {
+        *byte ^= other;
+    }
+    Ok(base32(&fingerprint))
 }
 
 fn signature_holds(key: &PKey<Public>, signed: &[u8], signature: &[u8]) -> Result<bool, Error> {

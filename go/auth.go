@@ -8,6 +8,7 @@ import (
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha3"
 	"crypto/x509"
 	"encoding/base32"
 	"encoding/base64"
@@ -282,7 +283,12 @@ func verifyBlob(blob, challenge string, now time.Time) (string, error) {
 	if !ed25519.Verify(classicalKey, signed, classicalSignature) || mldsa.Verify(pqKey, signed, pqSignature, nil) != nil {
 		return "", ErrBadSignature
 	}
-	fingerprint := sha256.Sum256(append(classicalDer, pqDer...))
+	joined := append(classicalDer, pqDer...)
+	fingerprint := sha256.Sum256(joined)
+	keccak := sha3.Sum256(joined)
+	for at := range fingerprint {
+		fingerprint[at] ^= keccak[at]
+	}
 	return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(fingerprint[:])), nil
 }
 
