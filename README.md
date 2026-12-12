@@ -63,3 +63,11 @@ has seen and keeps a new one until `until`.
 
 The reference implementation in [common-cpp](https://github.com/bazarish/common-cpp)
 produced `testdata/vectors.json`. The tests of every language check it.
+
+## Is AI allowed?
+
+Yes, and it is strongly encouraged. Two things are forbidden. Comments in code that explain
+the obvious: they are the first thing to fall out of step with the code when it changes.
+Naming an AI as an author or co-author of a commit: the project is no place to advertise AI
+companies. Pull requests are considered only when agreed on beforehand and with a guarantee
+that the result was checked by hand.
