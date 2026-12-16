@@ -47,6 +47,9 @@ nonce until the sign-in ends:
   `OpenAnswer` / `open_answer` / `openAnswer`, and verify the challenge and blob it
   returns as in step 3. A body sealed under another key, or one that answers
   another challenge than its nonce, fails with `malformed_answer`.
+- Answer a body you took with `200` and `AnswerReceipt` / `answer_receipt` /
+  `answerReceipt` of it as the whole body. The client counts the signature as
+  delivered only with that receipt, which only the holder of the key can make.
 
 The key is not part of the challenge; a challenge pasted into a form needs none.
 The Go module takes ChaCha20-Poly1305 from `golang.org/x/crypto`, as the
