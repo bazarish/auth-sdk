@@ -13,6 +13,7 @@ from bazarish_auth import (
     LoginError,
     Verifier,
     answer_nonce,
+    answer_receipt,
     new_key,
     open_answer,
     seal_challenge,
@@ -61,6 +62,16 @@ def flipped(field):
 
 
 class VectorTest(unittest.TestCase):
+    def test_answer_receipt(self):
+        sealing = VECTOR["sealing"]
+        key = base64.urlsafe_b64decode(sealing["key"] + "=" * (-len(sealing["key"]) % 4))
+        nonce = answer_nonce(sealing["answerBody"])
+        for body in (answer_receipt(key, sealing["answerBody"]), sealing["receiptBody"]):
+            sealed = base64.b64decode(json.loads(body)["receipt"])
+            self.assertEqual(bazarish_auth._open(key, bazarish_auth.RECEIPT_LABEL, sealed).decode(), nonce)
+            with self.assertRaises(LoginError):
+                bazarish_auth._open(key, bazarish_auth.ANSWER_LABEL, sealed)
+
     def refused(self, kind, verifier, challenge, blob, now=NOW):
         with self.assertRaises(LoginError) as caught:
             verifier.verify(challenge, blob, now)

@@ -49,6 +49,7 @@ const AEAD_NONCE_BYTES = 12;
 const AEAD_TAG_BYTES = 16;
 const CHALLENGE_LABEL = 'bazarish sign-in challenge v1';
 const ANSWER_LABEL = 'bazarish sign-in answer v1';
+const RECEIPT_LABEL = 'bazarish sign-in receipt v1';
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 export class LoginError extends Error {
@@ -288,6 +289,11 @@ export function sealChallenge(key, challenge) {
 
 export function answerNonce(body) {
   return answerOuter(body).nonce;
+}
+
+export function answerReceipt(key, body) {
+  const sealed = seal(key, RECEIPT_LABEL, Buffer.from(answerNonce(body)));
+  return JSON.stringify({ receipt: sealed.toString('base64') });
 }
 
 export function openAnswer(key, body) {

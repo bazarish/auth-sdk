@@ -55,6 +55,7 @@ const AEAD_NONCE_BYTES: usize = 12;
 const AEAD_TAG_BYTES: usize = 16;
 const CHALLENGE_LABEL: &str = "bazarish sign-in challenge v1";
 const ANSWER_LABEL: &str = "bazarish sign-in answer v1";
+const RECEIPT_LABEL: &str = "bazarish sign-in receipt v1";
 const BYTE_BITS: u32 = 8;
 
 pub type StoreError = Box<dyn std::error::Error + Send + Sync>;
@@ -304,6 +305,11 @@ pub fn answer_nonce(body: &[u8]) -> Result<String, Error> {
 }
 
 /// Opens a callback's body into (challenge, blob); pass them to `verify`.
+pub fn answer_receipt(key: &[u8], body: &[u8]) -> Result<String, Error> {
+    let sealed = seal(key, RECEIPT_LABEL, answer_nonce(body)?.as_bytes())?;
+    Ok(serde_json::json!({ "receipt": STANDARD.encode(sealed) }).to_string())
+}
+
 pub fn open_answer(key: &[u8], body: &[u8]) -> Result<(String, String), Error> {
     let outer = answer_outer(body)?;
     let sealed = STANDARD

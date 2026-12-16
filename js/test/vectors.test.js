@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createDecipheriv, hkdfSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
@@ -9,6 +10,7 @@ import {
   Verifier,
   WINDOW_SECONDS,
   answerNonce,
+  answerReceipt,
   newKey,
   openAnswer,
   sealChallenge,
@@ -192,4 +194,16 @@ test('a sealed challenge and a keyed link', () => {
   assert.notDeepEqual(sealed, Buffer.from(sealing.sealedChallenge, 'base64'));
   assert.equal(withKey(challenge, sealingKey), sealing.keyedLink);
   assert.throws(() => withKey(challenge, Buffer.alloc(1)), RangeError);
+});
+
+test('a receipt seals the answer\'s nonce under the link key', () => {
+  const nonce = answerNonce(sealing.answerBody);
+  const keyFor = Buffer.from(hkdfSync('sha256', sealingKey, Buffer.alloc(0), 'bazarish sign-in receipt v1', 32));
+  for (const body of [answerReceipt(sealingKey, sealing.answerBody), sealing.receiptBody]) {
+    const sealed = Buffer.from(JSON.parse(body).receipt, 'base64');
+    const decipher = createDecipheriv('chacha20-poly1305', keyFor, sealed.subarray(0, 12), { authTagLength: 16 });
+    decipher.setAuthTag(sealed.subarray(sealed.length - 16));
+    const opened = Buffer.concat([decipher.update(sealed.subarray(12, sealed.length - 16)), decipher.final()]);
+    assert.equal(opened.toString(), nonce);
+  }
 });

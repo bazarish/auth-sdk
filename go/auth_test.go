@@ -26,6 +26,7 @@ type vector struct {
 		Key             string `json:"key"`
 		SealedChallenge string `json:"sealedChallenge"`
 		AnswerBody      string `json:"answerBody"`
+		ReceiptBody     string `json:"receiptBody"`
 		KeyedLink       string `json:"keyedLink"`
 	} `json:"sealing"`
 }
@@ -410,5 +411,41 @@ func TestSealedChallengeAndLink(t *testing.T) {
 	}
 	if _, err := WithKey(v.Challenge, key[:1]); !errors.Is(err, ErrKeySize) {
 		t.Fatalf("a short key gave %v", err)
+	}
+}
+
+func TestAnswerReceipt(t *testing.T) {
+	v, _ := load(t)
+	key, err := base64.RawURLEncoding.DecodeString(v.Sealing.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce, err := AnswerNonce([]byte(v.Sealing.AnswerBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := AnswerReceipt(key, []byte(v.Sealing.AnswerBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range [][]byte{made, []byte(v.Sealing.ReceiptBody)} {
+		var outer struct {
+			Receipt string `json:"receipt"`
+		}
+		if err := json.Unmarshal(body, &outer); err != nil {
+			t.Fatal(err)
+		}
+		sealed, err := base64.StdEncoding.DecodeString(outer.Receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		aead, err := sealing(key, receiptLabel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened, err := aead.Open(nil, sealed[:aead.NonceSize()], sealed[aead.NonceSize():], nil)
+		if err != nil || string(opened) != nonce {
+			t.Fatalf("got %q, %v", opened, err)
+		}
 	}
 }

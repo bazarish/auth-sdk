@@ -23,6 +23,7 @@ __all__ = [
     "MemoryNonceStore",
     "Verifier",
     "answer_nonce",
+    "answer_receipt",
     "new_key",
     "open_answer",
     "seal_challenge",
@@ -66,6 +67,7 @@ KEY_FIELD = "&key="
 AEAD_NONCE_BYTES = 12
 CHALLENGE_LABEL = b"bazarish sign-in challenge v1"
 ANSWER_LABEL = b"bazarish sign-in answer v1"
+RECEIPT_LABEL = b"bazarish sign-in receipt v1"
 BASE64URL_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
 
 
@@ -293,6 +295,11 @@ def seal_challenge(key, challenge):
 def answer_nonce(body):
     outer = _answer_outer(body)
     return outer["nonce"]
+
+
+def answer_receipt(key, body):
+    sealed = _seal(key, RECEIPT_LABEL, answer_nonce(body).encode())
+    return json.dumps({"receipt": base64.b64encode(sealed).decode()})
 
 
 def open_answer(key, body):

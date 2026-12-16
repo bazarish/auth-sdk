@@ -374,6 +374,7 @@ const (
 	keyField       = "&key="
 	challengeLabel = "bazarish sign-in challenge v1"
 	answerLabel    = "bazarish sign-in answer v1"
+	receiptLabel   = "bazarish sign-in receipt v1"
 )
 
 // NewKey makes the key one challenge's exchanges over I2P are sealed under.
@@ -418,6 +419,26 @@ func AnswerNonce(body []byte) (string, error) {
 		return "", err
 	}
 	return outer.Nonce, nil
+}
+
+// AnswerReceipt is the body of the answer to a callback: the client counts its signature delivered only with it.
+func AnswerReceipt(key, body []byte) ([]byte, error) {
+	nonce, err := AnswerNonce(body)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := sealing(key, receiptLabel)
+	if err != nil {
+		return nil, err
+	}
+	sealedNonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(sealedNonce); err != nil {
+		return nil, err
+	}
+	sealed := aead.Seal(sealedNonce, sealedNonce, []byte(nonce), nil)
+	return json.Marshal(struct {
+		Receipt string `json:"receipt"`
+	}{base64.StdEncoding.EncodeToString(sealed)})
 }
 
 // OpenAnswer opens a callback's body; pass what it returns to Verify.

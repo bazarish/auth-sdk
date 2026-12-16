@@ -2,7 +2,7 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use bazarish_auth::{
     Consumer, Error, NONCE_BYTES, SECRET_MIN_BYTES, Verifier, WINDOW_SECONDS, answer_nonce,
-    new_key, open_answer, seal_challenge, with_key,
+    answer_receipt, new_key, open_answer, seal_challenge, with_key,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -30,6 +30,7 @@ struct Sealing {
     sealed_challenge: String,
     answer_body: String,
     keyed_link: String,
+    receipt_body: String,
 }
 
 fn load() -> (Vector, Vec<u8>) {
@@ -455,4 +456,35 @@ fn a_sealed_challenge_and_a_keyed_link() {
         with_key(&vector.challenge, &key[..1]),
         Err(Error::KeySize)
     ));
+}
+
+#[test]
+fn a_receipt_seals_the_answers_nonce() {
+    let (vector, _) = load();
+    let key = URL_SAFE_NO_PAD.decode(&vector.sealing.key).unwrap();
+    let nonce = answer_nonce(vector.sealing.answer_body.as_bytes()).unwrap();
+    let mut ctx = openssl::pkey_ctx::PkeyCtx::new_id(openssl::pkey::Id::HKDF).unwrap();
+    ctx.derive_init().unwrap();
+    ctx.set_hkdf_md(openssl::md::Md::sha256()).unwrap();
+    ctx.set_hkdf_key(&key).unwrap();
+    ctx.add_hkdf_info(b"bazarish sign-in receipt v1").unwrap();
+    let mut sealing = [0u8; 32];
+    ctx.derive(Some(&mut sealing)).unwrap();
+    let made = answer_receipt(&key, vector.sealing.answer_body.as_bytes()).unwrap();
+    for body in [made.as_str(), vector.sealing.receipt_body.as_str()] {
+        let outer: Value = serde_json::from_str(body).unwrap();
+        let sealed = STANDARD.decode(outer["receipt"].as_str().unwrap()).unwrap();
+        let (iv, rest) = sealed.split_at(12);
+        let (data, tag) = rest.split_at(rest.len() - 16);
+        let opened = openssl::symm::decrypt_aead(
+            openssl::symm::Cipher::chacha20_poly1305(),
+            &sealing,
+            Some(iv),
+            &[],
+            data,
+            tag,
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8(opened).unwrap(), nonce);
+    }
 }
