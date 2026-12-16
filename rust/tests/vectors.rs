@@ -17,6 +17,8 @@ struct Vector {
     challenge: String,
     blob: String,
     fingerprint: String,
+    blob_v2: String,
+    fingerprint_v2: String,
     mldsa44_public_key: String,
     sealing: Sealing,
 }
@@ -80,6 +82,35 @@ fn vector_verifies_once() {
         verifier.verify(&vector.challenge, &vector.blob, vector.now),
         Err(Error::AlreadyUsed)
     ));
+}
+
+#[test]
+fn key_digest_blob() {
+    let (vector, secret) = load();
+    let verify = |blob: &str| {
+        Verifier::new(&secret, &vector.consumer).unwrap().verify(
+            &vector.challenge,
+            blob,
+            vector.now,
+        )
+    };
+    assert_eq!(verify(&vector.blob_v2).unwrap(), vector.fingerprint_v2);
+    for field in ["c2", "p2"] {
+        let spoiled = rewrite(&vector.blob_v2, |fields| {
+            let plain = fields[&field[..1]].clone();
+            fields.insert(field.to_string(), plain);
+        });
+        assert!(matches!(verify(&spoiled), Err(Error::BadSignature)));
+    }
+    let halved = rewrite(&vector.blob_v2, |fields| {
+        fields.remove("p2");
+    });
+    assert!(matches!(verify(&halved), Err(Error::MalformedBlob)));
+    let older = rewrite(&vector.blob_v2, |fields| {
+        fields.remove("c2");
+        fields.remove("p2");
+    });
+    assert_eq!(verify(&older).unwrap(), vector.fingerprint_v2);
 }
 
 #[test]

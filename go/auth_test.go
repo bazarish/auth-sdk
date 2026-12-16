@@ -13,14 +13,16 @@ import (
 )
 
 type vector struct {
-	SecretHex   string   `json:"secretHex"`
-	Consumer    Consumer `json:"consumer"`
-	Now         int64    `json:"now"`
-	Challenge   string   `json:"challenge"`
-	Blob        string   `json:"blob"`
-	Fingerprint string   `json:"fingerprint"`
-	Mldsa44Key  string   `json:"mldsa44PublicKey"`
-	Sealing     struct {
+	SecretHex     string   `json:"secretHex"`
+	Consumer      Consumer `json:"consumer"`
+	Now           int64    `json:"now"`
+	Challenge     string   `json:"challenge"`
+	Blob          string   `json:"blob"`
+	Fingerprint   string   `json:"fingerprint"`
+	BlobV2        string   `json:"blobV2"`
+	FingerprintV2 string   `json:"fingerprintV2"`
+	Mldsa44Key    string   `json:"mldsa44PublicKey"`
+	Sealing       struct {
 		Key             string `json:"key"`
 		SealedChallenge string `json:"sealedChallenge"`
 		AnswerBody      string `json:"answerBody"`
@@ -103,6 +105,31 @@ func TestVectorVerifiesOnce(t *testing.T) {
 	}
 	_, err = subject.Verify(v.Challenge, v.Blob, now)
 	expect(t, err, ErrAlreadyUsed)
+}
+
+func TestKeyDigestBlob(t *testing.T) {
+	v, secret := load(t)
+	now := time.Unix(v.Now, 0)
+	fingerprint, err := verifier(t, secret, v.Consumer).Verify(v.Challenge, v.BlobV2, now)
+	if err != nil || fingerprint != v.FingerprintV2 {
+		t.Fatalf("got %q, %v", fingerprint, err)
+	}
+	for _, field := range []string{"c2", "p2"} {
+		spoiled := rewrite(t, v.BlobV2, func(fields map[string]any) { fields[field] = fields[field[:1]] })
+		_, err = verifier(t, secret, v.Consumer).Verify(v.Challenge, spoiled, now)
+		expect(t, err, ErrBadSignature)
+	}
+	halved := rewrite(t, v.BlobV2, func(fields map[string]any) { delete(fields, "p2") })
+	_, err = verifier(t, secret, v.Consumer).Verify(v.Challenge, halved, now)
+	expect(t, err, ErrMalformedBlob)
+	older := rewrite(t, v.BlobV2, func(fields map[string]any) {
+		delete(fields, "c2")
+		delete(fields, "p2")
+	})
+	fingerprint, err = verifier(t, secret, v.Consumer).Verify(v.Challenge, older, now)
+	if err != nil || fingerprint != v.FingerprintV2 {
+		t.Fatalf("got %q, %v", fingerprint, err)
+	}
 }
 
 func TestRefusals(t *testing.T) {

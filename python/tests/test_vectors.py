@@ -71,6 +71,16 @@ class VectorTest(unittest.TestCase):
         self.assertEqual(verifier.verify(VECTOR["challenge"], VECTOR["blob"], NOW), VECTOR["fingerprint"])
         self.refused("already_used", verifier, VECTOR["challenge"], VECTOR["blob"])
 
+    def test_key_digest_blob(self):
+        challenge, blob = VECTOR["challenge"], VECTOR["blobV2"]
+        self.assertEqual(Verifier(SECRET, CONSUMER).verify(challenge, blob, NOW), VECTOR["fingerprintV2"])
+        for field in ("c2", "p2"):
+            spoiled = rewrite(blob, lambda fields, field=field: fields.update({field: fields[field[0]]}))
+            self.refused("bad_signature", Verifier(SECRET, CONSUMER), challenge, spoiled)
+        self.refused("malformed_blob", Verifier(SECRET, CONSUMER), challenge, rewrite(blob, lambda fields: fields.pop("p2")))
+        older = rewrite(blob, lambda fields: (fields.pop("c2"), fields.pop("p2")))
+        self.assertEqual(Verifier(SECRET, CONSUMER).verify(challenge, older, NOW), VECTOR["fingerprintV2"])
+
     def test_refusals(self):
         challenge, blob = VECTOR["challenge"], VECTOR["blob"]
         reordered = Consumer(CONSUMER.name, list(reversed(CONSUMER.place)), CONSUMER.role)

@@ -36,6 +36,7 @@ const FORBIDDEN_CODE_POINTS: &[RangeInclusive<char>] = &[
     '\u{2066}'..='\u{2069}',
 ];
 const SIGNED_VERSION: &str = "v1";
+const SIGNED_VERSION_KEY: &str = "v2";
 const LOGIN_METHOD: &str = "BZ-LOGIN";
 const LOGIN_PATH: &str = "/portal/login";
 const CHALLENGE_PREFIX: &str = "bazarish://sign?c=";
@@ -376,6 +377,8 @@ fn verify_blob(blob: &str, challenge: &str, now: i64) -> Result<String, Error> {
         n: String,
         c: String,
         p: String,
+        c2: Option<String>,
+        p2: Option<String>,
     }
     #[derive(Deserialize)]
     struct Keys {
@@ -383,6 +386,12 @@ fn verify_blob(blob: &str, challenge: &str, now: i64) -> Result<String, Error> {
         pq: String,
     }
     let fields: Blob = decode(blob).ok_or(Error::MalformedBlob)?;
+    // TEMP until 2026-12-25: a signer from before keyDigest sends only c and p.
+    let (version, signed_c, signed_p) = match (&fields.c2, &fields.p2) {
+        (Some(c2), Some(p2)) => (SIGNED_VERSION_KEY, c2, p2),
+        (None, None) => (SIGNED_VERSION, &fields.c, &fields.p),
+        _ => return Err(Error::MalformedBlob),
+    };
     let keys: Keys = decode(&fields.k).ok_or(Error::MalformedBlob)?;
     let t: i64 = fields.t.parse().map_err(|_| Error::MalformedBlob)?;
     let classical_der = STANDARD.decode(&keys.c).map_err(|_| Error::MalformedBlob)?;
@@ -390,10 +399,10 @@ fn verify_blob(blob: &str, challenge: &str, now: i64) -> Result<String, Error> {
         .decode(&keys.pq)
         .map_err(|_| Error::MalformedBlob)?;
     let classical_signature = STANDARD
-        .decode(&fields.c)
+        .decode(signed_c)
         .map_err(|_| Error::MalformedBlob)?;
     let pq_signature = STANDARD
-        .decode(&fields.p)
+        .decode(signed_p)
         .map_err(|_| Error::MalformedBlob)?;
     if !fresh(t, now) {
         return Err(Error::Expired);
@@ -403,9 +412,13 @@ fn verify_blob(blob: &str, challenge: &str, now: i64) -> Result<String, Error> {
     if !classical.is_a(KeyType::ED25519) || !pq.is_a(KeyType::ML_DSA_65) {
         return Err(Error::WrongKeyType);
     }
-    let digest = hex(&sha256(challenge.as_bytes()));
+    let digest = if version == SIGNED_VERSION_KEY {
+        hex(&key_digest(challenge.as_bytes())?)
+    } else {
+        hex(&sha256(challenge.as_bytes()))
+    };
     let signed = format!(
-        "{SIGNED_VERSION}\n{t}\n{LOGIN_METHOD}\n{LOGIN_PATH}\n{digest}\n{}\n",
+        "{version}\n{t}\n{LOGIN_METHOD}\n{LOGIN_PATH}\n{digest}\n{}\n",
         fields.n
     );
     if !signature_holds(&classical, signed.as_bytes(), &classical_signature)?
@@ -413,13 +426,16 @@ fn verify_blob(blob: &str, challenge: &str, now: i64) -> Result<String, Error> {
     {
         return Err(Error::BadSignature);
     }
-    let keys = [classical_der, pq_der].concat();
-    let keccak = hash(MessageDigest::sha3_256(), &keys)?;
-    let mut fingerprint = sha256(&keys);
-    for (byte, other) in fingerprint.iter_mut().zip(keccak.iter()) {
+    Ok(base32(&key_digest(&[classical_der, pq_der].concat())?))
+}
+
+fn key_digest(data: &[u8]) -> Result<[u8; 32], Error> {
+    let keccak = hash(MessageDigest::sha3_256(), data)?;
+    let mut digest = sha256(data);
+    for (byte, other) in digest.iter_mut().zip(keccak.iter()) {
         *byte ^= other;
     }
-    Ok(base32(&fingerprint))
+    Ok(digest)
 }
 
 fn signature_holds(key: &PKey<Public>, signed: &[u8], signature: &[u8]) -> Result<bool, Error> {

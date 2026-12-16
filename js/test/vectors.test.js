@@ -49,6 +49,21 @@ test('the vector verifies once', async () => {
   await refused('already_used', verifier, challenge, blob);
 });
 
+test('a keyDigest blob', async () => {
+  const blobV2 = vector.blobV2;
+  assert.equal(await new Verifier(secret, consumer).verify(challenge, blobV2, now), vector.fingerprintV2);
+  for (const field of ['c2', 'p2']) {
+    const spoiled = rewrite(blobV2, (fields) => { fields[field] = fields[field[0]]; });
+    await refused('bad_signature', new Verifier(secret, consumer), challenge, spoiled);
+  }
+  await refused('malformed_blob', new Verifier(secret, consumer), challenge, rewrite(blobV2, (fields) => { delete fields.p2; }));
+  const older = rewrite(blobV2, (fields) => {
+    delete fields.c2;
+    delete fields.p2;
+  });
+  assert.equal(await new Verifier(secret, consumer).verify(challenge, older, now), vector.fingerprintV2);
+});
+
 test('refusals', async (t) => {
   const reordered = { ...consumer, place: [...consumer.place].reverse() };
   const renonced = rewrite(blob, (fields) => { fields.n = Buffer.alloc(NONCE_BYTES).toString('base64'); });
