@@ -33,8 +33,7 @@ const (
 	placeMax         = 256
 	roleMax          = 48
 	placesMax        = 4
-	signedVersion    = "v1"
-	signedVersionKey = "v2"
+	signedVersion    = "v2"
 	loginMethod      = "BZ-LOGIN"
 	loginPath        = "/portal/login"
 	challengePrefix  = "bazarish://sign?c="
@@ -238,23 +237,16 @@ func (c Consumer) canonical() string {
 
 func verifyBlob(blob, challenge string, now time.Time) (string, error) {
 	var fields struct {
-		K  string `json:"k"`
-		T  string `json:"t"`
-		N  string `json:"n"`
-		C  string `json:"c"`
-		P  string `json:"p"`
-		C2 string `json:"c2"`
-		P2 string `json:"p2"`
+		K string `json:"k"`
+		T string `json:"t"`
+		N string `json:"n"`
+		C string `json:"c"`
+		P string `json:"p"`
 	}
-	if decodeJSON(blob, &fields) != nil || fields.K == "" || fields.N == "" || fields.C == "" || fields.P == "" ||
-		(fields.C2 == "") != (fields.P2 == "") {
+	if decodeJSON(blob, &fields) != nil || fields.K == "" || fields.N == "" || fields.C == "" || fields.P == "" {
 		return "", ErrMalformedBlob
 	}
-	// TEMP until 2026-12-25: a signer from before keyDigest sends only c and p.
-	version, digest, signedC, signedP := signedVersion, sha256.Sum256([]byte(challenge)), fields.C, fields.P
-	if fields.C2 != "" {
-		version, digest, signedC, signedP = signedVersionKey, keyDigest([]byte(challenge)), fields.C2, fields.P2
-	}
+	digest := keyDigest([]byte(challenge))
 	t, err := strconv.ParseInt(fields.T, 10, 64)
 	if err != nil {
 		return "", ErrMalformedBlob
@@ -271,8 +263,8 @@ func verifyBlob(blob, challenge string, now time.Time) (string, error) {
 	}
 	classicalDer, errClassical := base64.StdEncoding.DecodeString(keys.C)
 	pqDer, errPq := base64.StdEncoding.DecodeString(keys.PQ)
-	classicalSignature, errClassicalSignature := base64.StdEncoding.DecodeString(signedC)
-	pqSignature, errPqSignature := base64.StdEncoding.DecodeString(signedP)
+	classicalSignature, errClassicalSignature := base64.StdEncoding.DecodeString(fields.C)
+	pqSignature, errPqSignature := base64.StdEncoding.DecodeString(fields.P)
 	if errors.Join(errClassical, errPq, errClassicalSignature, errPqSignature) != nil {
 		return "", ErrMalformedBlob
 	}
@@ -286,7 +278,7 @@ func verifyBlob(blob, challenge string, now time.Time) (string, error) {
 	if !isEd25519 || !isMldsa || pqKey.Parameters() != mldsa.MLDSA65() {
 		return "", ErrWrongKeyType
 	}
-	signed := []byte(version + "\n" + strconv.FormatInt(t, 10) + "\n" + loginMethod + "\n" + loginPath +
+	signed := []byte(signedVersion + "\n" + strconv.FormatInt(t, 10) + "\n" + loginMethod + "\n" + loginPath +
 		"\n" + hex.EncodeToString(digest[:]) + "\n" + fields.N + "\n")
 	if !ed25519.Verify(classicalKey, signed, classicalSignature) || mldsa.Verify(pqKey, signed, pqSignature, nil) != nil {
 		return "", ErrBadSignature

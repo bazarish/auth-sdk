@@ -47,8 +47,7 @@ FORBIDDEN_CODE_POINTS = (
     (0x2028, 0x202E),
     (0x2066, 0x2069),
 )
-SIGNED_VERSION = "v1"
-SIGNED_VERSION_KEY = "v2"
+SIGNED_VERSION = "v2"
 LOGIN_METHOD = "BZ-LOGIN"
 LOGIN_PATH = "/portal/login"
 CHALLENGE_PREFIX = "bazarish://sign?c="
@@ -172,17 +171,13 @@ def _verify_blob(blob, challenge, now):
     fields = _decode(blob)
     if not isinstance(fields, dict) or not all(isinstance(fields.get(name), str) for name in "ktncp"):
         raise malformed
-    # TEMP until 2026-12-25: a signer from before keyDigest sends only c and p.
-    keyed = "c2" in fields or "p2" in fields
-    if keyed and not (isinstance(fields.get("c2"), str) and isinstance(fields.get("p2"), str)):
-        raise malformed
     try:
         t = int(fields["t"], 10)
         keys = json.loads(base64.b64decode(fields["k"], validate=True))
         classical_der = base64.b64decode(keys["c"], validate=True)
         pq_der = base64.b64decode(keys["pq"], validate=True)
-        classical_signature = base64.b64decode(fields["c2" if keyed else "c"], validate=True)
-        pq_signature = base64.b64decode(fields["p2" if keyed else "p"], validate=True)
+        classical_signature = base64.b64decode(fields["c"], validate=True)
+        pq_signature = base64.b64decode(fields["p"], validate=True)
         classical = load_der_public_key(classical_der)
         pq = load_der_public_key(pq_der)
     except (ValueError, TypeError, KeyError, UnsupportedAlgorithm):
@@ -191,9 +186,8 @@ def _verify_blob(blob, challenge, now):
         raise LoginError("expired", "the signature has expired")
     if not isinstance(classical, Ed25519PublicKey) or not isinstance(pq, MLDSA65PublicKey):
         raise LoginError("wrong_key_type", "a key of the wrong type")
-    digest = (_key_digest(challenge.encode()) if keyed else hashlib.sha256(challenge.encode()).digest()).hex()
-    version = SIGNED_VERSION_KEY if keyed else SIGNED_VERSION
-    signed = f"{version}\n{t}\n{LOGIN_METHOD}\n{LOGIN_PATH}\n{digest}\n{fields['n']}\n".encode()
+    digest = _key_digest(challenge.encode()).hex()
+    signed = f"{SIGNED_VERSION}\n{t}\n{LOGIN_METHOD}\n{LOGIN_PATH}\n{digest}\n{fields['n']}\n".encode()
     try:
         classical.verify(classical_signature, signed)
         pq.verify(pq_signature, signed)

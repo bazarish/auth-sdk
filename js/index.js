@@ -18,8 +18,7 @@ const NAME_MAX = 96;
 const PLACE_MAX = 256;
 const ROLE_MAX = 48;
 const PLACES_MAX = 4;
-const SIGNED_VERSION = 'v1';
-const SIGNED_VERSION_KEY = 'v2';
+const SIGNED_VERSION = 'v2';
 const LOGIN_METHOD = 'BZ-LOGIN';
 const LOGIN_PATH = '/portal/login';
 const CHALLENGE_PREFIX = 'bazarish://sign?c=';
@@ -144,12 +143,8 @@ function verifyBlob(blob, challenge, now) {
   if (!['k', 't', 'n', 'c', 'p'].every((name) => typeof fields?.[name] === 'string') || !/^\d+$/.test(fields.t)) {
     throw malformed;
   }
-  // TEMP until 2026-12-25: a signer from before keyDigest sends only c and p.
-  const keyed = 'c2' in fields || 'p2' in fields;
-  const signedC = keyed ? fields.c2 : fields.c;
-  const signedP = keyed ? fields.p2 : fields.p;
   const keys = decode(fields.k);
-  if (![keys?.c, keys?.pq, signedC, signedP].every((value) => typeof value === 'string' && BASE64.test(value))) {
+  if (![keys?.c, keys?.pq, fields.c, fields.p].every((value) => typeof value === 'string' && BASE64.test(value))) {
     throw malformed;
   }
   const t = Number(fields.t);
@@ -169,10 +164,10 @@ function verifyBlob(blob, challenge, now) {
   if (classical.asymmetricKeyType !== 'ed25519' || pq.asymmetricKeyType !== 'ml-dsa-65') {
     throw new LoginError('wrong_key_type', 'a key of the wrong type');
   }
-  const digest = (keyed ? keyDigest(Buffer.from(challenge)) : createHash('sha256').update(challenge).digest()).toString('hex');
-  const signed = Buffer.from(`${keyed ? SIGNED_VERSION_KEY : SIGNED_VERSION}\n${t}\n${LOGIN_METHOD}\n${LOGIN_PATH}\n${digest}\n${fields.n}\n`);
-  if (!verify(null, signed, classical, Buffer.from(signedC, 'base64'))
-      || !verify(null, signed, pq, Buffer.from(signedP, 'base64'))) {
+  const digest = keyDigest(Buffer.from(challenge)).toString('hex');
+  const signed = Buffer.from(`${SIGNED_VERSION}\n${t}\n${LOGIN_METHOD}\n${LOGIN_PATH}\n${digest}\n${fields.n}\n`);
+  if (!verify(null, signed, classical, Buffer.from(fields.c, 'base64'))
+      || !verify(null, signed, pq, Buffer.from(fields.p, 'base64'))) {
     throw new LoginError('bad_signature', 'the signature does not verify');
   }
   return base32(keyDigest(Buffer.concat([classicalDer, pqDer])));
