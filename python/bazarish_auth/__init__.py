@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -67,6 +68,10 @@ AEAD_NONCE_BYTES = 12
 CHALLENGE_LABEL = b"bazarish sign-in challenge v1"
 ANSWER_LABEL = b"bazarish sign-in answer v1"
 RECEIPT_LABEL = b"bazarish sign-in receipt v1"
+DECIMAL = re.compile(r"-?[0-9]+")
+INT64_BITS = 63
+INT64_MIN = -(1 << INT64_BITS)
+INT64_MAX = (1 << INT64_BITS) - 1
 BASE64URL_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
 
 
@@ -169,19 +174,26 @@ class Verifier:
 def _verify_blob(blob, challenge, now):
     malformed = LoginError("malformed_blob", "this is not a login signature")
     fields = _decode(blob)
-    if not isinstance(fields, dict) or not all(isinstance(fields.get(name), str) for name in "ktncp"):
+    if (
+        not isinstance(fields, dict)
+        or not all(isinstance(fields.get(name), str) for name in "ktncp")
+        or not fields["n"]
+        or DECIMAL.fullmatch(fields["t"]) is None
+    ):
         raise malformed
     try:
-        t = int(fields["t"], 10)
-        keys = json.loads(base64.b64decode(fields["k"], validate=True))
+        t = int(fields["t"])
+        keys = _loads(base64.b64decode(fields["k"], validate=True))
         classical_der = base64.b64decode(keys["c"], validate=True)
         pq_der = base64.b64decode(keys["pq"], validate=True)
         classical_signature = base64.b64decode(fields["c"], validate=True)
         pq_signature = base64.b64decode(fields["p"], validate=True)
         classical = load_der_public_key(classical_der)
         pq = load_der_public_key(pq_der)
-    except (ValueError, TypeError, KeyError, UnsupportedAlgorithm):
+    except (ValueError, TypeError, KeyError, RecursionError, UnsupportedAlgorithm):
         raise malformed from None
+    if not INT64_MIN <= t <= INT64_MAX:
+        raise malformed
     if not _fresh(t, now):
         raise LoginError("expired", "the signature has expired")
     if not isinstance(classical, Ed25519PublicKey) or not isinstance(pq, MLDSA65PublicKey):
@@ -248,16 +260,27 @@ def _decode_challenge(challenge):
     if not encoded or any(character not in BASE64URL_CHARS for character in encoded):
         return None
     try:
-        return json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
-    except (ValueError, TypeError, binascii.Error):
+        return _loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+    except (ValueError, TypeError, RecursionError, binascii.Error):
         return None
 
 
 def _decode(encoded):
     try:
-        return json.loads(base64.b64decode(encoded, validate=True))
-    except (ValueError, TypeError, binascii.Error):
+        return _loads(base64.b64decode(encoded, validate=True))
+    except (ValueError, TypeError, RecursionError, binascii.Error):
         return None
+
+
+def _loads(raw):
+    return json.loads(raw, object_pairs_hook=_unique_object)
+
+
+def _unique_object(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("a JSON object names a key twice")
+    return fields
 
 
 def _compact(value):

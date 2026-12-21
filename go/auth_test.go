@@ -21,7 +21,13 @@ type vector struct {
 	Fingerprint string   `json:"fingerprint"`
 	BlobV1      string   `json:"blobV1"`
 	Mldsa44Key  string   `json:"mldsa44PublicKey"`
-	Sealing     struct {
+	Refused     []struct {
+		Name      string `json:"name"`
+		Challenge string `json:"challenge"`
+		Blob      string `json:"blob"`
+		Error     string `json:"error"`
+	} `json:"refused"`
+	Sealing struct {
 		Key             string `json:"key"`
 		SealedChallenge string `json:"sealedChallenge"`
 		AnswerBody      string `json:"answerBody"`
@@ -175,6 +181,28 @@ func TestRefusals(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := c.verifier.Verify(c.challenge, c.blob, c.now)
 			expect(t, err, c.want)
+		})
+	}
+}
+
+var refusalKinds = map[string]error{
+	"malformed_challenge": ErrMalformedChallenge,
+	"malformed_blob":      ErrMalformedBlob,
+}
+
+func TestRefusedVectors(t *testing.T) {
+	v, secret := load(t)
+	if len(v.Refused) == 0 {
+		t.Fatal("no refused vectors")
+	}
+	for _, refused := range v.Refused {
+		t.Run(refused.Name, func(t *testing.T) {
+			want, known := refusalKinds[refused.Error]
+			if !known {
+				t.Fatalf("unknown refusal %q", refused.Error)
+			}
+			_, err := verifier(t, secret, v.Consumer).Verify(refused.Challenge, refused.Blob, time.Unix(v.Now, 0))
+			expect(t, err, want)
 		})
 	}
 }

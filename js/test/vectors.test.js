@@ -87,6 +87,13 @@ test('refusals', async (t) => {
   }
 });
 
+test('refused vectors', async (t) => {
+  assert.ok(vector.refused.length > 0);
+  for (const refusal of vector.refused) {
+    await t.test(refusal.name, () => refused(refusal.error, new Verifier(secret, consumer), refusal.challenge, refusal.blob));
+  }
+});
+
 test('a bad blob does not burn the challenge', async () => {
   const verifier = new Verifier(secret, consumer);
   await refused('malformed_blob', verifier, challenge, challenge);

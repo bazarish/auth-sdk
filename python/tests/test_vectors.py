@@ -109,6 +109,12 @@ class VectorTest(unittest.TestCase):
             with self.subTest(kind):
                 self.refused(kind, verifier, case_challenge, case_blob, now)
 
+    def test_refused_vectors(self):
+        self.assertTrue(VECTOR["refused"])
+        for case in VECTOR["refused"]:
+            with self.subTest(case["name"]):
+                self.refused(case["error"], Verifier(SECRET, CONSUMER), case["challenge"], case["blob"])
+
     def test_bad_blob_does_not_burn_the_challenge(self):
         verifier = Verifier(SECRET, CONSUMER)
         self.refused("malformed_blob", verifier, VECTOR["challenge"], VECTOR["challenge"])

@@ -67,6 +67,11 @@ has seen and keeps a new one until `until`.
 The reference implementation in [common-cpp](https://github.com/bazarish/common-cpp)
 produced `testdata/vectors.json`. The tests of every language check it.
 
+Its `refused` list holds challenges and signatures every implementation refuses with the
+error it names: a key with bytes after its DER, a timestamp that is not a plain decimal
+number in 64 bits, a `callback` that is not text, an object that names a key twice, an
+empty `n`, nesting too deep to read.
+
 ## Is AI allowed?
 
 Yes, and it is strongly encouraged. Two things are forbidden. Comments in code that explain

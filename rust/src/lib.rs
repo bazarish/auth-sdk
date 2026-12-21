@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ops::RangeInclusive;
 use std::sync::Mutex;
@@ -16,7 +16,8 @@ use openssl::rand::rand_bytes;
 use openssl::sha::sha256;
 use openssl::sign::{Signer, Verifier as SignatureVerifier};
 use openssl::symm::{Cipher, decrypt_aead, encrypt_aead};
-use serde::{Deserialize, Serialize};
+use serde::de::{self, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 const CHALLENGE_VERSION: i64 = 1;
 pub const WINDOW_SECONDS: i64 = 300;
@@ -56,6 +57,7 @@ const CHALLENGE_LABEL: &str = "bazarish sign-in challenge v1";
 const ANSWER_LABEL: &str = "bazarish sign-in answer v1";
 const RECEIPT_LABEL: &str = "bazarish sign-in receipt v1";
 const BYTE_BITS: u32 = 8;
+const NEGATIVE_SIGN: char = '-';
 
 pub type StoreError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -390,7 +392,10 @@ fn verify_blob(blob: &str, challenge: &str, now: i64) -> Result<String, Error> {
     }
     let fields: Blob = decode(blob).ok_or(Error::MalformedBlob)?;
     let keys: Keys = decode(&fields.k).ok_or(Error::MalformedBlob)?;
-    let t: i64 = fields.t.parse().map_err(|_| Error::MalformedBlob)?;
+    if fields.n.is_empty() {
+        return Err(Error::MalformedBlob);
+    }
+    let t = decimal(&fields.t).ok_or(Error::MalformedBlob)?;
     let classical_der = STANDARD.decode(&keys.c).map_err(|_| Error::MalformedBlob)?;
     let pq_der = STANDARD
         .decode(&keys.pq)
@@ -404,8 +409,8 @@ fn verify_blob(blob: &str, challenge: &str, now: i64) -> Result<String, Error> {
     if !fresh(t, now) {
         return Err(Error::Expired);
     }
-    let classical = PKey::public_key_from_der(&classical_der).map_err(|_| Error::MalformedBlob)?;
-    let pq = PKey::public_key_from_der(&pq_der).map_err(|_| Error::MalformedBlob)?;
+    let classical = exact_public_key(&classical_der)?;
+    let pq = exact_public_key(&pq_der)?;
     if !classical.is_a(KeyType::ED25519) || !pq.is_a(KeyType::ML_DSA_65) {
         return Err(Error::WrongKeyType);
     }
@@ -420,6 +425,22 @@ fn verify_blob(blob: &str, challenge: &str, now: i64) -> Result<String, Error> {
         return Err(Error::BadSignature);
     }
     Ok(base32(&key_digest(&[classical_der, pq_der].concat())?))
+}
+
+fn exact_public_key(der: &[u8]) -> Result<PKey<Public>, Error> {
+    let key = PKey::public_key_from_der(der).map_err(|_| Error::MalformedBlob)?;
+    if key.public_key_to_der()? != der {
+        return Err(Error::MalformedBlob);
+    }
+    Ok(key)
+}
+
+fn decimal(text: &str) -> Option<i64> {
+    let digits = text.strip_prefix(NEGATIVE_SIGN).unwrap_or(text);
+    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 fn key_digest(data: &[u8]) -> Result<[u8; 32], Error> {
@@ -480,12 +501,75 @@ fn decode_challenge<T: for<'de> Deserialize<'de>>(challenge: &str) -> Option<T> 
         return None;
     }
     let raw = URL_SAFE_NO_PAD.decode(encoded).ok()?;
-    serde_json::from_slice(&raw).ok()
+    parse_unique(&raw)
 }
 
 fn decode<T: for<'de> Deserialize<'de>>(encoded: &str) -> Option<T> {
     let raw = STANDARD.decode(encoded).ok()?;
-    serde_json::from_slice(&raw).ok()
+    parse_unique(&raw)
+}
+
+fn parse_unique<T: for<'de> Deserialize<'de>>(raw: &[u8]) -> Option<T> {
+    serde_json::from_slice::<UniqueKeys>(raw).ok()?;
+    serde_json::from_slice(raw).ok()
+}
+
+struct UniqueKeys;
+
+impl<'de> Deserialize<'de> for UniqueKeys {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(UniqueKeysVisitor)
+    }
+}
+
+struct UniqueKeysVisitor;
+
+impl<'de> Visitor<'de> for UniqueKeysVisitor {
+    type Value = UniqueKeys;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("JSON whose objects name each key once")
+    }
+
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<UniqueKeys, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<UniqueKeys, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<UniqueKeys, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<UniqueKeys, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<UniqueKeys, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<UniqueKeys, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<UniqueKeys, A::Error> {
+        while items.next_element::<UniqueKeys>()?.is_some() {}
+        Ok(UniqueKeys)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<UniqueKeys, A::Error> {
+        let mut seen = HashSet::new();
+        while let Some(key) = members.next_key::<String>()? {
+            if !seen.insert(key) {
+                return Err(de::Error::custom("a JSON object names a key twice"));
+            }
+            members.next_value::<UniqueKeys>()?;
+        }
+        Ok(UniqueKeys)
+    }
 }
 
 fn fresh(ts: i64, now: i64) -> bool {

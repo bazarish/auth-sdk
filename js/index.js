@@ -50,6 +50,10 @@ const CHALLENGE_LABEL = 'bazarish sign-in challenge v1';
 const ANSWER_LABEL = 'bazarish sign-in answer v1';
 const RECEIPT_LABEL = 'bazarish sign-in receipt v1';
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const DECIMAL = /^-?[0-9]+$/;
+const INT64_BITS = 63n;
+const INT64_MIN = -(1n << INT64_BITS);
+const INT64_MAX = (1n << INT64_BITS) - 1n;
 
 export class LoginError extends Error {
   constructor(kind, message) {
@@ -110,7 +114,7 @@ export class Verifier {
     const envelope = decodeChallenge(challenge);
     if (envelope?.v !== CHALLENGE_VERSION || !usable(envelope.consumer)
         || !Number.isSafeInteger(envelope.ts) || typeof envelope.nonce !== 'string'
-        || typeof (envelope.callback ?? '') !== 'string') {
+        || (envelope.callback !== undefined && typeof envelope.callback !== 'string')) {
       throw new LoginError('malformed_challenge', 'this is not a login challenge');
     }
     if (canonical(envelope.consumer) !== this.#canonical) {
@@ -140,7 +144,8 @@ export class Verifier {
 function verifyBlob(blob, challenge, now) {
   const malformed = new LoginError('malformed_blob', 'this is not a login signature');
   const fields = decode(blob);
-  if (!['k', 't', 'n', 'c', 'p'].every((name) => typeof fields?.[name] === 'string') || !/^\d+$/.test(fields.t)) {
+  if (!['k', 't', 'n', 'c', 'p'].every((name) => typeof fields?.[name] === 'string') || fields.n === ''
+      || !DECIMAL.test(fields.t) || BigInt(fields.t) < INT64_MIN || BigInt(fields.t) > INT64_MAX) {
     throw malformed;
   }
   const keys = decode(fields.k);
@@ -161,6 +166,9 @@ function verifyBlob(blob, challenge, now) {
   } catch {
     throw malformed;
   }
+  if (!exactDer(classical, classicalDer) || !exactDer(pq, pqDer)) {
+    throw malformed;
+  }
   if (classical.asymmetricKeyType !== 'ed25519' || pq.asymmetricKeyType !== 'ml-dsa-65') {
     throw new LoginError('wrong_key_type', 'a key of the wrong type');
   }
@@ -171,6 +179,10 @@ function verifyBlob(blob, challenge, now) {
     throw new LoginError('bad_signature', 'the signature does not verify');
   }
   return base32(keyDigest(Buffer.concat([classicalDer, pqDer])));
+}
+
+function exactDer(key, der) {
+  return key.export({ format: 'der', type: 'spki' }).equals(der);
 }
 
 function keyDigest(data) {
@@ -223,22 +235,56 @@ function decodeChallenge(challenge) {
   if (!BASE64URL.test(encoded)) {
     return undefined;
   }
-  try {
-    return JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
-  } catch {
-    return undefined;
-  }
+  return parseUnique(Buffer.from(encoded, 'base64url').toString('utf8'));
 }
 
 function decode(encoded) {
   if (typeof encoded !== 'string' || !BASE64.test(encoded)) {
     return undefined;
   }
+  return parseUnique(Buffer.from(encoded, 'base64').toString('utf8'));
+}
+
+function parseUnique(text) {
+  let parsed;
   try {
-    return JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+    parsed = JSON.parse(text);
   } catch {
     return undefined;
   }
+  return uniqueKeys(text) ? parsed : undefined;
+}
+
+function uniqueKeys(text) {
+  const nesting = [];
+  for (let at = 0; at < text.length; at += 1) {
+    const character = text[at];
+    const object = nesting.at(-1);
+    if (character === '"') {
+      let end = at + 1;
+      while (text[end] !== '"') {
+        end += text[end] === '\\' ? 2 : 1;
+      }
+      if (object?.expectsKey) {
+        const key = JSON.parse(text.slice(at, end + 1));
+        if (object.keys.has(key)) {
+          return false;
+        }
+        object.keys.add(key);
+        object.expectsKey = false;
+      }
+      at = end;
+    } else if (character === '{') {
+      nesting.push({ keys: new Set(), expectsKey: true });
+    } else if (character === '[') {
+      nesting.push(null);
+    } else if (character === '}' || character === ']') {
+      nesting.pop();
+    } else if (character === ',' && object) {
+      object.expectsKey = true;
+    }
+  }
+  return true;
 }
 
 function base32(bytes) {

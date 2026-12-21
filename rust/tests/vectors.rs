@@ -19,7 +19,16 @@ struct Vector {
     fingerprint: String,
     blob_v1: String,
     mldsa44_public_key: String,
+    refused: Vec<Refused>,
     sealing: Sealing,
+}
+
+#[derive(Deserialize)]
+struct Refused {
+    name: String,
+    challenge: String,
+    blob: String,
+    error: String,
 }
 
 #[derive(Deserialize)]
@@ -221,6 +230,32 @@ fn refusals() {
                 "{name}: {error}"
             ),
             Ok(fingerprint) => panic!("{name}: verified as {fingerprint}"),
+        }
+    }
+}
+
+#[test]
+fn refused_vectors() {
+    let (vector, secret) = load();
+    assert!(!vector.refused.is_empty());
+    for refused in &vector.refused {
+        let expected = match refused.error.as_str() {
+            "malformed_challenge" => Error::MalformedChallenge,
+            "malformed_blob" => Error::MalformedBlob,
+            other => panic!("{}: unknown refusal {other}", refused.name),
+        };
+        match Verifier::new(&secret, &vector.consumer).unwrap().verify(
+            &refused.challenge,
+            &refused.blob,
+            vector.now,
+        ) {
+            Err(error) => assert_eq!(
+                discriminant(&error),
+                discriminant(&expected),
+                "{}: {error}",
+                refused.name
+            ),
+            Ok(fingerprint) => panic!("{}: verified as {fingerprint}", refused.name),
         }
     }
 }

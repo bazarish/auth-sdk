@@ -13,7 +13,8 @@ import (
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"strconv"
 	"strings"
@@ -43,6 +44,9 @@ const (
 	b32LabelChars    = 52
 	b33LabelChars    = 56
 	callbackMarks    = "-._~!$&'()*+,;=:@/?%"
+	decimalDigits    = "0123456789"
+	negativeSign     = "-"
+	jsonStringKind   = '"'
 )
 
 // SignInWithKey.md, "The consumer".
@@ -155,15 +159,19 @@ func (v *Verifier) issue(now time.Time, callback string) (string, error) {
 
 func (v *Verifier) Verify(challenge, blob string, now time.Time) (string, error) {
 	var envelope struct {
-		V        int       `json:"v"`
-		Nonce    string    `json:"nonce"`
-		Ts       int64     `json:"ts"`
-		Consumer *Consumer `json:"consumer"`
-		Tag      string    `json:"tag"`
-		Callback string    `json:"callback"`
+		V        int            `json:"v"`
+		Nonce    string         `json:"nonce"`
+		Ts       int64          `json:"ts"`
+		Consumer *Consumer      `json:"consumer"`
+		Tag      string         `json:"tag"`
+		Callback jsontext.Value `json:"callback"`
 	}
 	if decodeChallenge(challenge, &envelope) != nil || envelope.V != challengeVersion ||
 		envelope.Consumer == nil || !envelope.Consumer.usable() {
+		return "", ErrMalformedChallenge
+	}
+	callback, isText := callbackOf(envelope.Callback)
+	if !isText {
 		return "", ErrMalformedChallenge
 	}
 	if envelope.Consumer.canonical() != v.canonical {
@@ -172,7 +180,7 @@ func (v *Verifier) Verify(challenge, blob string, now time.Time) (string, error)
 	if !fresh(envelope.Ts, now) {
 		return "", ErrExpired
 	}
-	if !hmac.Equal([]byte(envelope.Tag), []byte(v.tag(envelope.Nonce, envelope.Ts, envelope.Callback))) {
+	if !hmac.Equal([]byte(envelope.Tag), []byte(v.tag(envelope.Nonce, envelope.Ts, callback))) {
 		return "", ErrUnknownChallenge
 	}
 	fingerprint, err := verifyBlob(blob, challenge, now)
@@ -247,8 +255,8 @@ func verifyBlob(blob, challenge string, now time.Time) (string, error) {
 		return "", ErrMalformedBlob
 	}
 	digest := keyDigest([]byte(challenge))
-	t, err := strconv.ParseInt(fields.T, 10, 64)
-	if err != nil {
+	t, isDecimal := decimal(fields.T)
+	if !isDecimal {
 		return "", ErrMalformedBlob
 	}
 	if !fresh(t, now) {
@@ -285,6 +293,26 @@ func verifyBlob(blob, challenge string, now time.Time) (string, error) {
 	}
 	fingerprint := keyDigest(append(classicalDer, pqDer...))
 	return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(fingerprint[:])), nil
+}
+
+func callbackOf(raw jsontext.Value) (string, bool) {
+	if len(raw) == 0 {
+		return "", true
+	}
+	var callback string
+	if raw.Kind() != jsonStringKind || json.Unmarshal(raw, &callback) != nil {
+		return "", false
+	}
+	return callback, true
+}
+
+func decimal(text string) (int64, bool) {
+	digits := strings.TrimPrefix(text, negativeSign)
+	if digits == "" || strings.Trim(digits, decimalDigits) != "" {
+		return 0, false
+	}
+	value, err := strconv.ParseInt(text, 10, 64)
+	return value, err == nil
 }
 
 func keyDigest(data []byte) [sha256.Size]byte {
